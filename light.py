@@ -64,7 +64,8 @@ def light():
         else:
             connect = False
             logger.error(
-                f"Выполнение команды отменено: Не удалось установить соединение с сайтом. HTTP код: {response.status_code}"
+                f"Выполнение команды отменено: "
+                f"Не удалось установить соединение с сайтом. HTTP код: {response.status_code}"
             )
 
     except requests.exceptions.ConnectionError as e:

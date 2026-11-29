@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import dataclass
 import datetime
 import os
 from zoneinfo import ZoneInfo
@@ -13,8 +14,77 @@ from logger import logger
 
 load_dotenv()
 
-is_tested = os.getenv("IS_TESTED", "false").lower() == "true"
-TOKEN = (os.getenv("DISCORD_TOKEN_TEST") if is_tested else os.getenv("DISCORD_TOKEN"))
+
+def get_str_env(name: str, required: bool = False) -> str | None:
+    value = os.getenv(name)
+    if not value:
+        if required:
+            raise RuntimeError(f"Не задана обязательная str переменная {name}")
+        return None
+    return value
+
+
+def get_bool_env(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if not value:
+        return default
+    return bool(value)
+
+
+def get_int_env(name: str, required: bool = False) -> int | None:
+    value = os.getenv(name)
+    if not value:
+        if required:
+            raise RuntimeError(f"Не задана обязательная int переменная {name}")
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        if required:
+            raise ValueError(f"Не удалось конвертировать обязательную переменную {name} в целое число")
+        logger.error(f"Не удалось конвертировать переменную {name} в целое число")
+        return None
+
+
+@dataclass(frozen=True)
+class BotConfig:
+    token: str
+    console_channel_id: int
+    count_channel_1_id: int
+    count_channel_2_id: int
+    voice_log_channel_id: int
+    ignored_voice_channel_id: int
+    role_1_id: int
+    role_2_id: int
+    target_user_id: int
+
+
+def load_config() -> BotConfig:
+    is_tested = os.getenv("IS_TESTED", "false").lower() == "true"
+    token = (get_str_env("DISCORD_TOKEN_TEST") if is_tested else get_str_env("DISCORD_TOKEN"))
+    console_channel_id = get_int_env("CONSOLE_CHANNEL_ID")
+    count_channel_1_id = get_int_env("COUNT_CHANNEL_1_ID")
+    count_channel_2_id = get_int_env("COUNT_CHANNEL_2_ID")
+    voice_log_channel_id = get_int_env("VOICE_LOG_CHANNEL_ID")
+    ignored_voice_channel_id = get_int_env("IGNORED_VOICE_CHANNEL_ID")
+    role_1_id = get_int_env("ROLE_1_ID")
+    role_2_id = get_int_env("ROLE_2_ID")
+    target_user_id = get_int_env("TARGET_USER_ID")
+
+    return BotConfig(
+        token = token,
+        console_channel_id = console_channel_id,
+        count_channel_1_id = count_channel_1_id,
+        count_channel_2_id = count_channel_2_id,
+        voice_log_channel_id = voice_log_channel_id,
+        ignored_voice_channel_id = ignored_voice_channel_id,
+        role_1_id = role_1_id,
+        role_2_id = role_2_id,
+        target_user_id = target_user_id
+    )
+
+
+config = load_config()
 
 
 intents = discord.Intents.default()
@@ -24,18 +94,6 @@ intents.members = True
 
 activity = discord.Game(name="Играет Nebulabrasque")
 client = discord.Client(intents=intents, activity=activity)
-
-
-CONSOLE_CHANNEL_ID = 1568958721428815912
-COUNT_CHANNEL_1_ID = 1558849614369521826
-COUNT_CHANNEL_2_ID = 1558850421613797517
-VOICE_LOG_CHANNEL_ID = 1569332801029799946
-IGNORED_VOICE_CHANNEL_ID = 1558465456451625161
-
-ROLE_1_ID = 1525602964968833257
-ROLE_2_ID = 1479964252675768432
-
-TARGET_USER_ID = 849706753587150920
 
 
 GREEN_COLOR = 0x29ff00
@@ -56,10 +114,10 @@ async def update_stats_channels() -> None:
             continue
 
         for guild in client.guilds:
-            channel1 = guild.get_channel(COUNT_CHANNEL_1_ID)
-            channel2 = guild.get_channel(COUNT_CHANNEL_2_ID)
-            role1 = guild.get_role(ROLE_1_ID)
-            role2 = guild.get_role(ROLE_2_ID)
+            channel1 = guild.get_channel(config.count_channel_1_id)
+            channel2 = guild.get_channel(config.count_channel_2_id)
+            role1 = guild.get_role(config.role_1_id)
+            role2 = guild.get_role(config.role_2_id)
 
             if channel1 and role1:
                 count = len(role1.members)
@@ -97,23 +155,25 @@ async def on_voice_state_update(
     if is_paused:
         return
 
-    log_channel = member.guild.get_channel(VOICE_LOG_CHANNEL_ID)
+    log_channel = member.guild.get_channel(config.voice_log_channel_id)
     if not log_channel:
         return
 
-    is_before_ignoring = before.channel and before.channel.id == IGNORED_VOICE_CHANNEL_ID
-    is_after_ignoring = after.channel and after.channel.id == IGNORED_VOICE_CHANNEL_ID
+    is_before_ignoring = before.channel and before.channel.id == config.ignored_voice_channel_id
+    is_after_ignoring = after.channel and after.channel.id == config.ignored_voice_channel_id
 
     if is_before_ignoring and is_after_ignoring:
         return
 
     if is_before_ignoring and not is_after_ignoring:
-        text = f":green_circle: **{member.display_name}** зашёл в голосовой канал **{after.channel.name}**"
-        await log_channel.send(text)
+        if after.channel:
+            text = f":green_circle: **{member.display_name}** зашёл в голосовой канал **{after.channel.name}**"
+            await log_channel.send(text)
 
     elif not is_before_ignoring and is_after_ignoring:
-        text = f"🔴 **{member.display_name}** вышел из голосового канала **{before.channel.name}**"
-        await log_channel.send(text)
+        if before.channel:
+            text = f"🔴 **{member.display_name}** вышел из голосового канала **{before.channel.name}**"
+            await log_channel.send(text)
 
     elif before.channel is None and after.channel is not None:
         text = f":green_circle: **{member.display_name}** зашёл в голосовой канал **{after.channel.name}**"
@@ -135,7 +195,7 @@ async def on_ready() -> None:
 
     client.loop.create_task(update_stats_channels())
 
-    channel = client.get_channel(CONSOLE_CHANNEL_ID)
+    channel = client.get_channel(config.console_channel_id)
     if channel:
         embed = discord.Embed(
             title="Бот запущен! (:white_check_mark:)",
@@ -144,7 +204,7 @@ async def on_ready() -> None:
         )
         await channel.send(embed=embed)
     else:
-        logger.error("Не найден путь к консоли бота, проверьте CONSOLE_CHANNEL_ID")
+        logger.error("Не найден путь к консоли бота, проверьте console_channel_id")
 
 
 @client.event
@@ -155,10 +215,10 @@ async def on_message(message: discord.Message) -> None:
 
     global is_paused
 
-    console_channel = message.guild.get_channel(CONSOLE_CHANNEL_ID)
+    console_channel = message.guild.get_channel(config.console_channel_id)
     content_lower = message.content.lower()
 
-    target_nickname = message.author.guild.get_member(TARGET_USER_ID).nick
+    target_nickname = message.author.guild.get_member(config.target_user_id).nick
 
     if content_lower in ("a6!stop", "а6!stop"):
         await stop(message)
@@ -226,7 +286,7 @@ async def stop(message: discord.Message) -> None:
     logger.info("Администратор вызвал экстренное завершение программы!")
     logger.info("Отключение бота...")
 
-    console_channel = client.get_channel(CONSOLE_CHANNEL_ID)
+    console_channel = client.get_channel(config.console_channel_id)
     if console_channel:
         try:
             embed = discord.Embed(
@@ -444,11 +504,13 @@ async def version(message: discord.Message) -> None:
     embed = discord.Embed(
         title="Я А6 и я поздравляю тебя с победой!",
         description=(
-            "Версия бота: 1.6.1\n"
-            "Выпущена: 17.11.2026\n\n"
+            "Версия бота: 1.6.2\n"
+            "Выпущена: 30.11.2026\n\n"
             "Что нового:\n"
             "> - Добавлено поздравление с победой\n"
             "> - Улучшено логирование команды а6!light для администрации\n"
+            "> - Улучшения структуры кода и защита\n"
+            "> - Багфиксы\n"
         ),
         color=0xcae6c7
     )
@@ -495,11 +557,11 @@ async def pause(message: discord.Message, console_channel: discord.TextChannel) 
 async def main() -> None:
     async with client:
         try:
-            await client.start(TOKEN)
+            await client.start(config.token)
         except (KeyboardInterrupt, asyncio.CancelledError):
             logger.info("Отключение бота...")
 
-            console_channel = client.get_channel(CONSOLE_CHANNEL_ID)
+            console_channel = client.get_channel(config.console_channel_id)
             if console_channel:
                 try:
                     embed = discord.Embed(
