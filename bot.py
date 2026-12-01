@@ -416,6 +416,12 @@ async def get_continue(message: discord.Message, console_channel: discord.TextCh
 
 async def voice_stats(message: discord.Message) -> None:
     user_id = message.author.id
+
+    for voice in message.guild.voice_channels:
+        for member in voice.members:
+            save_session(member.id)
+            voice_sessions[member.id] = datetime.now(timezone.utc)
+
     leaderboard = get_leaderboard()
     second = next((item[1] for item in leaderboard if item[0] == user_id), None)
     rank = next((item[2] for item in leaderboard if item[0] == user_id), None)
@@ -446,6 +452,11 @@ async def voice_stats(message: discord.Message) -> None:
 
 
 async def voice_leaderboard(message: discord.Message) -> None:
+
+    for voice in message.guild.voice_channels:
+        for member in voice.members:
+            save_session(member.id)
+            voice_sessions[member.id] = datetime.now(timezone.utc)
 
     leaderboard = get_leaderboard()
 
