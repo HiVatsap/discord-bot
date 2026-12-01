@@ -1,6 +1,7 @@
 import asyncio
 from dataclasses import dataclass
-import datetime
+from datetime import datetime, timezone
+import json
 import os
 from zoneinfo import ZoneInfo
 
@@ -8,6 +9,7 @@ import discord
 from dotenv import load_dotenv
 
 from config import hello_variants, save_words
+from database import add_voice_time, get_leaderboard, init_db
 from light import light
 from logger import logger
 
@@ -49,6 +51,7 @@ def get_int_env(name: str, required: bool = False) -> int | None:
 @dataclass(frozen=True)
 class BotConfig:
     token: str
+    prefix: str
     console_channel_id: int
     count_channel_1_id: int
     count_channel_2_id: int
@@ -61,11 +64,16 @@ class BotConfig:
 
 def load_config() -> BotConfig:
     is_tested = os.getenv("IS_TESTED", "false").lower() == "true"
-    token = (get_str_env("DISCORD_TOKEN_TEST") if is_tested else get_str_env("DISCORD_TOKEN"))
+    token = (
+        get_str_env("DISCORD_TOKEN_TEST", True)
+        if is_tested
+        else get_str_env("DISCORD_TOKEN", True)
+    )
+    prefix = "atest!" if is_tested else "a6!"
     console_channel_id = get_int_env("CONSOLE_CHANNEL_ID")
     count_channel_1_id = get_int_env("COUNT_CHANNEL_1_ID")
     count_channel_2_id = get_int_env("COUNT_CHANNEL_2_ID")
-    voice_log_channel_id = get_int_env("VOICE_LOG_CHANNEL_ID")
+    voice_log_channel_id = get_int_env("CONSOLE_CHANNEL_ID") if is_tested else get_int_env("VOICE_LOG_CHANNEL_ID")
     ignored_voice_channel_id = get_int_env("IGNORED_VOICE_CHANNEL_ID")
     role_1_id = get_int_env("ROLE_1_ID")
     role_2_id = get_int_env("ROLE_2_ID")
@@ -73,6 +81,7 @@ def load_config() -> BotConfig:
 
     return BotConfig(
         token = token,
+        prefix = prefix,
         console_channel_id = console_channel_id,
         count_channel_1_id = count_channel_1_id,
         count_channel_2_id = count_channel_2_id,
@@ -80,7 +89,7 @@ def load_config() -> BotConfig:
         ignored_voice_channel_id = ignored_voice_channel_id,
         role_1_id = role_1_id,
         role_2_id = role_2_id,
-        target_user_id = target_user_id
+        target_user_id = target_user_id,
     )
 
 
@@ -100,6 +109,9 @@ GREEN_COLOR = 0x29ff00
 RED_COLOR = 0xdb0000
 ORANGE_COLOR = 0xdb7200
 YELLOW_COLOR = None
+
+
+voice_sessions = {}
 
 is_paused = False
 
@@ -144,6 +156,25 @@ async def update_stats_channels() -> None:
         await asyncio.sleep(300)
 
 
+def save_session(user_id: int) -> None:
+    session_info = voice_sessions.pop(user_id, None)
+    now = datetime.now(timezone.utc)
+    difference = now - session_info
+    seconds = int(difference.total_seconds())
+    add_voice_time(user_id, seconds)
+
+
+def format_time(seconds: int) -> str:
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    seconds = seconds % 60
+
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+
+    return f"{minutes}:{seconds:02d}"
+
+
 @client.event
 async def on_voice_state_update(
         member: discord.Member, before: discord.VoiceState, after: discord.VoiceState
@@ -178,10 +209,12 @@ async def on_voice_state_update(
     elif before.channel is None and after.channel is not None:
         text = f":green_circle: **{member.display_name}** зашёл в голосовой канал **{after.channel.name}**"
         await log_channel.send(text)
+        voice_sessions[member.id] = datetime.now(timezone.utc)
 
     elif before.channel is not None and after.channel is None:
         text = f"🔴 **{member.display_name}** вышел из голосового канала **{before.channel.name}**"
         await log_channel.send(text)
+        save_session(member.id)
 
     elif before.channel != after.channel and before.channel and after.channel:
         text = f"🔁 **{member.display_name}** переместился из **{before.channel.name}** в **{after.channel.name}**"
@@ -206,6 +239,11 @@ async def on_ready() -> None:
     else:
         logger.error("Не найден путь к консоли бота, проверьте console_channel_id")
 
+    for guild in client.guilds:
+        for channel in guild.voice_channels:
+            for member in channel.members:
+                voice_sessions[member.id] = datetime.now(timezone.utc)
+
 
 @client.event
 async def on_message(message: discord.Message) -> None:
@@ -220,37 +258,45 @@ async def on_message(message: discord.Message) -> None:
 
     target_nickname = message.author.guild.get_member(config.target_user_id).nick
 
-    if content_lower in ("a6!stop", "а6!stop"):
+    if content_lower == f"{config.prefix}stop":
         await stop(message)
 
-    if content_lower in ("a6!help", "а6!help"):
+    if content_lower == f"{config.prefix}help":
         await send_help(message, target_nickname)
         return
 
-    if content_lower in ("a6!continue", "а6!continue"):
+    if content_lower == f"{config.prefix}continue":
         await get_continue(message, console_channel)
         return
 
     if is_paused:
         return
 
-    if content_lower in ("a6!light", "а6!light"):
+    if content_lower == f"{config.prefix}voicetop":
+        await voice_leaderboard(message)
+        return
+
+    if content_lower == f"{config.prefix}voicestats":
+        await voice_stats(message)
+        return
+
+    if content_lower == f"{config.prefix}light":
         await get_light(message, target_nickname)
         return
 
-    if content_lower.startswith(("a6!addhello", "а6!addhello")):
+    if content_lower.startswith(f"{config.prefix}addhello"):
         await add_hello(message)
         return
 
-    if content_lower.startswith(("a6!removehello", "а6!removehello")):
+    if content_lower.startswith(f"{config.prefix}removehello"):
         await remove_hello(message)
         return
 
-    if content_lower in ("a6!version", "а6!version"):
+    if content_lower == f"{config.prefix}version":
         await version(message)
         return
 
-    if content_lower in ("a6!pause", "а6!pause"):
+    if content_lower == f"{config.prefix}pause":
         await pause(message, console_channel)
         return
 
@@ -311,6 +357,8 @@ async def send_help(message: discord.Message, target_nickname: str) -> None:
             "`a6!removehello [слово]` - убирает слово из списка приветствий\n"
             "`a6!version` - показывает информацию о версии бота\n"
             f"`a6!light` - показывает график отключения света у {target_nickname}\n"
+            "`a6!voicetop` - показывает топ участников по проведённым часам в голосовых каналах\n"
+            "`a6!voicestats` - показывает количество проведённого вами времени в голосовых каналах\n"
         ),
         color=0x65b5ff
     )
@@ -366,11 +414,81 @@ async def get_continue(message: discord.Message, console_channel: discord.TextCh
     logger.info(f"Бот возобновил работу!")
 
 
+async def voice_stats(message: discord.Message) -> None:
+    user_id = message.author.id
+    leaderboard = get_leaderboard()
+    second = next((item[1] for item in leaderboard if item[0] == user_id), None)
+    rank = next((item[2] for item in leaderboard if item[0] == user_id), None)
+
+    if rank is not None and second is not None:
+        time = format_time(second)
+        embed = discord.Embed(
+            title=(
+                f":white_check_mark:  [Voice Статистика] {message.guild.get_member(user_id).nick}  :white_check_mark:"
+            ),
+            description=(
+                f"Время проведённое в голосовых каналах: `{time}` **({rank}-е место)**"
+            ),
+            color=GREEN_COLOR
+        )
+        await message.channel.send(embed=embed)
+    else:
+        embed = discord.Embed(
+            title=(
+                f":red_circle: [Voice Статистика] {message.guild.get_member(user_id).nick}  :red_circle:"
+            ),
+            description=(
+                "Записи **отсутствуют.**"
+            ),
+            color=RED_COLOR
+        )
+        await message.channel.send(embed=embed)
+
+
+async def voice_leaderboard(message: discord.Message) -> None:
+
+    leaderboard = get_leaderboard()
+
+    if not leaderboard:
+        embed = discord.Embed(
+            title=":microphone2:  Топ участников голосовых каналов по часам  :microphone2:",
+            description=(
+                "Пока-что здесь пусто."
+            ),
+            color=0xff804f
+        )
+        await message.channel.send(embed=embed)
+
+    else:
+        user = message.author.id
+        top_users = leaderboard[:5]
+        text = ""
+        rank_str = ""
+        for value in top_users:
+            user_id = value[0]
+            time = format_time(value[1])
+            position = value[2]
+            text += f"> {position} место - **{message.guild.get_member(user_id).display_name}** - `{time}`\n"
+
+        rank = next((value[2] for value in leaderboard if value[0] == user), None)
+        if rank is not None:
+            rank_str = f"Вы на **{rank}-м** месте."
+
+        embed = discord.Embed(
+            title=":microphone2:  Топ участников голосовых каналов по часам  :microphone2:",
+            description=(
+                f"{text}\n{rank_str}"
+            ),
+            color=0xff804f
+        )
+        await message.channel.send(embed=embed)
+
+
 async def get_light(message: discord.Message, target_nickname: str) -> None:
     """Retrieves the user's power outage schedule."""
     logger.info("Вызвана команда а6!light")
 
-    now = datetime.datetime.now(ZoneInfo("Europe/Kyiv"))
+    now = datetime.now(ZoneInfo("Europe/Kyiv"))
     datetime_str = now.strftime("%H:%M")
 
     connect, light_intervals_str, light_status = light()
@@ -501,16 +619,19 @@ async def remove_hello(message: discord.Message) -> None:
 
 async def version(message: discord.Message) -> None:
     """Displays the bot's version and a list of new features added in the latest release in Russian."""
+    with open("version.json", "r", encoding="utf-8") as file:
+        version_text = json.load(file)
+    versions = version_text["version"]
+    release_date = version_text["release_date"]
+    changes = version_text["changes"]
+
     embed = discord.Embed(
         title="Я А6 и я поздравляю тебя с победой!",
         description=(
-            "Версия бота: 1.6.2\n"
-            "Выпущена: 30.11.2026\n\n"
-            "Что нового:\n"
-            "> - Добавлено поздравление с победой\n"
-            "> - Улучшено логирование команды а6!light для администрации\n"
-            "> - Улучшения структуры кода и защита\n"
-            "> - Багфиксы\n"
+            f"Версия бота: {versions}\n"
+            f"Выпущена: {release_date}\n\n"
+            "Что нового:\n" +
+            "\n".join(f"> - {change}" for change in changes)
         ),
         color=0xcae6c7
     )
@@ -557,9 +678,15 @@ async def pause(message: discord.Message, console_channel: discord.TextChannel) 
 async def main() -> None:
     async with client:
         try:
+            init_db()
             await client.start(config.token)
         except (KeyboardInterrupt, asyncio.CancelledError):
             logger.info("Отключение бота...")
+
+            for guild in client.guilds:
+                for channel in guild.voice_channels:
+                    for member in channel.members:
+                        save_session(member.id)
 
             console_channel = client.get_channel(config.console_channel_id)
             if console_channel:

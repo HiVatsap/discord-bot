@@ -1,11 +1,9 @@
 import datetime
 import json
-from http.client import HTTPException
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 import requests
-from urllib3 import HTTPSConnectionPool
 
 from logger import logger
 
