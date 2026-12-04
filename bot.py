@@ -6,6 +6,7 @@ import os
 from zoneinfo import ZoneInfo
 
 import discord
+from discord.ext import commands
 from dotenv import load_dotenv
 
 from config import hello_variants, save_words
@@ -102,7 +103,7 @@ intents.members = True
 
 
 activity = discord.Game(name="Играет Nebulabrasque")
-client = discord.Client(intents=intents, activity=activity)
+client = commands.Bot(command_prefix=config.prefix, intents=intents, activity=activity, help_command=None)
 
 
 GREEN_COLOR = 0x29ff00
@@ -209,6 +210,8 @@ async def on_voice_state_update(
     elif before.channel is None and after.channel is not None:
         text = f":green_circle: **{member.display_name}** зашёл в голосовой канал **{after.channel.name}**"
         await log_channel.send(text)
+        if member.bot:
+            return
         voice_sessions[member.id] = datetime.now(timezone.utc)
 
     elif before.channel is not None and after.channel is None:
@@ -242,6 +245,8 @@ async def on_ready() -> None:
     for guild in client.guilds:
         for channel in guild.voice_channels:
             for member in channel.members:
+                if member.bot:
+                    continue
                 voice_sessions[member.id] = datetime.now(timezone.utc)
 
 
@@ -251,53 +256,11 @@ async def on_message(message: discord.Message) -> None:
     if message.author == client.user:
         return
 
-    global is_paused
+    await client.process_commands(message)
 
-    console_channel = message.guild.get_channel(config.console_channel_id)
     content_lower = message.content.lower()
 
-    target_nickname = message.author.guild.get_member(config.target_user_id).nick
-
-    if content_lower == f"{config.prefix}stop":
-        await stop(message)
-
-    if content_lower == f"{config.prefix}help":
-        await send_help(message, target_nickname)
-        return
-
-    if content_lower == f"{config.prefix}continue":
-        await get_continue(message, console_channel)
-        return
-
     if is_paused:
-        return
-
-    if content_lower == f"{config.prefix}voicetop":
-        await voice_leaderboard(message)
-        return
-
-    if content_lower == f"{config.prefix}voicestats":
-        await voice_stats(message)
-        return
-
-    if content_lower == f"{config.prefix}light":
-        await get_light(message, target_nickname)
-        return
-
-    if content_lower.startswith(f"{config.prefix}addhello"):
-        await add_hello(message)
-        return
-
-    if content_lower.startswith(f"{config.prefix}removehello"):
-        await remove_hello(message)
-        return
-
-    if content_lower == f"{config.prefix}version":
-        await version(message)
-        return
-
-    if content_lower == f"{config.prefix}pause":
-        await pause(message, console_channel)
         return
 
     if "я прошёл" in content_lower or "я прошел" in content_lower:
@@ -314,19 +277,20 @@ async def on_message(message: discord.Message) -> None:
 
     if matched_variant:
         if matched_variant in ("ас-саляму алейкум", "السَّلَامُ عَلَيْكُمْ", "ассаляму алейкум"):
-            await message.channel.send(f"Ваалейкум ассалям, {message.author.mention}!")
+            await message.reply(f"Ваалейкум ассалям, {message.author.mention}!")
         else:
-            await message.channel.send(f"{matched_variant.capitalize()}, {message.author.mention}!")
+            await message.reply(f"{matched_variant.capitalize()}, {message.author.mention}!")
 
 
-async def stop(message: discord.Message) -> None:
+@client.command()
+async def stop(ctx: commands.Context) -> None:
     """Shuts down the bot with a console notification if the user has administrator permissions."""
-    if not message.author.guild_permissions.administrator:
+    if not ctx.author.guild_permissions.administrator:
         embed = discord.Embed(
             title="!!! У вас нет права на использование данной команды !!!",
             color=RED_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
         return
 
     logger.info("Администратор вызвал экстренное завершение программы!")
@@ -348,7 +312,9 @@ async def stop(message: discord.Message) -> None:
     await client.close()
 
 
-async def send_help(message: discord.Message, target_nickname: str) -> None:
+@client.command(name="help")
+async def send_help(ctx: commands.Context) -> None:
+    target_nickname = ctx.guild.get_member(config.target_user_id).nick
     embed1 = discord.Embed(
         title="Стандартные команды",
         description=(
@@ -362,9 +328,9 @@ async def send_help(message: discord.Message, target_nickname: str) -> None:
         ),
         color=0x65b5ff
     )
-    await message.channel.send(embed=embed1)
+    await ctx.reply(embed=embed1)
 
-    if not message.author.guild_permissions.administrator:
+    if not ctx.author.guild_permissions.administrator:
         return
 
     embed2 = discord.Embed(
@@ -376,19 +342,22 @@ async def send_help(message: discord.Message, target_nickname: str) -> None:
         ),
         color=0xe44b10
     )
-    await message.channel.send(embed=embed2)
+    await ctx.channel.send(embed=embed2)
 
 
-async def get_continue(message: discord.Message, console_channel: discord.TextChannel) -> None:
+@client.command(name="continue")
+async def get_continue(ctx: commands.Context) -> None:
     """Resumes the bot's operation if it is paused"""
+    console_channel = client.get_channel(config.console_channel_id)
+
     global is_paused
 
-    if not message.author.guild_permissions.administrator:
+    if not ctx.author.guild_permissions.administrator:
         embed = discord.Embed(
             title="!!! У вас нет права на использование данной команды !!!",
             color=RED_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
         return
 
     if not is_paused:
@@ -396,7 +365,7 @@ async def get_continue(message: discord.Message, console_channel: discord.TextCh
             title="**Бот уже работает!** :white_check_mark:",
             color=GREEN_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
         return
 
     is_paused = False
@@ -414,10 +383,14 @@ async def get_continue(message: discord.Message, console_channel: discord.TextCh
     logger.info(f"Бот возобновил работу!")
 
 
-async def voice_stats(message: discord.Message) -> None:
-    user_id = message.author.id
+@client.command(name="voicestats")
+async def voice_stats(ctx: commands.Context) -> None:
+    if is_paused:
+        return
 
-    for voice in message.guild.voice_channels:
+    user_id = ctx.author.id
+
+    for voice in ctx.guild.voice_channels:
         for member in voice.members:
             save_session(member.id)
             voice_sessions[member.id] = datetime.now(timezone.utc)
@@ -430,30 +403,33 @@ async def voice_stats(message: discord.Message) -> None:
         time = format_time(second)
         embed = discord.Embed(
             title=(
-                f":white_check_mark:  [Voice Статистика] {message.guild.get_member(user_id).nick}  :white_check_mark:"
+                f":white_check_mark:  {ctx.guild.get_member(user_id).nick}  :white_check_mark:"
             ),
             description=(
                 f"Время проведённое в голосовых каналах: `{time}` **({rank}-е место)**"
             ),
             color=GREEN_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
     else:
         embed = discord.Embed(
             title=(
-                f":red_circle: [Voice Статистика] {message.guild.get_member(user_id).nick}  :red_circle:"
+                f":red_circle: {ctx.guild.get_member(user_id).nick}  :red_circle:"
             ),
             description=(
                 "Записи **отсутствуют.**"
             ),
             color=RED_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
 
 
-async def voice_leaderboard(message: discord.Message) -> None:
+@client.command(name="voicetop")
+async def voice_leaderboard(ctx: commands.Context) -> None:
+    if is_paused:
+        return
 
-    for voice in message.guild.voice_channels:
+    for voice in ctx.guild.voice_channels:
         for member in voice.members:
             save_session(member.id)
             voice_sessions[member.id] = datetime.now(timezone.utc)
@@ -468,10 +444,10 @@ async def voice_leaderboard(message: discord.Message) -> None:
             ),
             color=0xff804f
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
 
     else:
-        user = message.author.id
+        user = ctx.author.id
         top_users = leaderboard[:5]
         text = ""
         rank_str = ""
@@ -479,7 +455,7 @@ async def voice_leaderboard(message: discord.Message) -> None:
             user_id = value[0]
             time = format_time(value[1])
             position = value[2]
-            text += f"> {position} место - **{message.guild.get_member(user_id).display_name}** - `{time}`\n"
+            text += f"> {position} место - **{ctx.guild.get_member(user_id).display_name}** - `{time}`\n"
 
         rank = next((value[2] for value in leaderboard if value[0] == user), None)
         if rank is not None:
@@ -492,11 +468,13 @@ async def voice_leaderboard(message: discord.Message) -> None:
             ),
             color=0xff804f
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
 
 
-async def get_light(message: discord.Message, target_nickname: str) -> None:
+@client.command(name="light")
+async def get_light(ctx: commands.Context) -> None:
     """Retrieves the user's power outage schedule."""
+    target_nickname = ctx.guild.get_member(config.target_user_id).nick
     logger.info("Вызвана команда а6!light")
 
     now = datetime.now(ZoneInfo("Europe/Kyiv"))
@@ -516,7 +494,7 @@ async def get_light(message: discord.Message, target_nickname: str) -> None:
                     ),
                     color=ORANGE_COLOR
                 )
-                await message.channel.send(embed=embed)
+                await ctx.reply(embed=embed)
 
             elif light_status:
                 embed = discord.Embed(
@@ -529,7 +507,7 @@ async def get_light(message: discord.Message, target_nickname: str) -> None:
                     ),
                     color=GREEN_COLOR
                 )
-                await message.channel.send(embed=embed)
+                await ctx.reply(embed=embed)
                 logger.info("Передано сообщение: Свет имеица.")
 
             else:
@@ -543,7 +521,7 @@ async def get_light(message: discord.Message, target_nickname: str) -> None:
                     ),
                     color=RED_COLOR
                 )
-                await message.channel.send(embed=embed)
+                await ctx.reply(embed=embed)
                 logger.info("Передано сообщение: Свет не имеица.")
 
         else:
@@ -552,7 +530,7 @@ async def get_light(message: discord.Message, target_nickname: str) -> None:
                 description="График отключений на данный момент пуст!",
                 color=GREEN_COLOR
             )
-            await message.channel.send(embed=embed)
+            await ctx.reply(embed=embed)
 
     else:
         embed = discord.Embed(
@@ -563,19 +541,23 @@ async def get_light(message: discord.Message, target_nickname: str) -> None:
             ),
             color=ORANGE_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
 
 
-async def add_hello(message: discord.Message) -> None:
+@client.command(name="addhello")
+async def add_hello(ctx: commands.Context) -> None:
     """Adds a new greeting to the list of greetings."""
-    parts = message.content.split(maxsplit=1)
+    if is_paused:
+        return
+
+    parts = ctx.message.content.split(maxsplit=1)
     if len(parts) < 2:
         embed = discord.Embed(
             title=":warning: Укажите слово, которое хотите вставить! :warning:",
             description="> *Например: a6!addhello ку*",
             color=ORANGE_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
         return
     new_word = parts[1].strip().lower()
 
@@ -584,7 +566,7 @@ async def add_hello(message: discord.Message) -> None:
             title=f'⚠️ Слово "{new_word}" уже есть в списке приветствий ⚠️',
             color=ORANGE_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
         return
 
     hello_variants.append(new_word)
@@ -594,19 +576,23 @@ async def add_hello(message: discord.Message) -> None:
         title=f'ℹ️  Слово "{new_word}" добавлено в список приветствий  ℹ️',
         color=GREEN_COLOR
     )
-    await message.channel.send(embed=embed)
+    await ctx.reply(embed=embed)
 
 
-async def remove_hello(message: discord.Message) -> None:
+@client.command(name="removehello")
+async def remove_hello(ctx: commands.Context) -> None:
     """Removes a greeting from the list of greetings."""
-    parts = message.content.split(maxsplit=1)
+    if is_paused:
+        return
+
+    parts = ctx.message.content.split(maxsplit=1)
     if len(parts) < 2:
         embed = discord.Embed(
             title=":warning: Укажите слово, которое хотите убрать! :warning:",
             description="> *Например: a6!removehello йолоп*",
             color=ORANGE_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
         return
     word = parts[1].strip().lower()
 
@@ -615,7 +601,7 @@ async def remove_hello(message: discord.Message) -> None:
             title=f'⚠️ Слово "{word}" не находится в списке приветствий ⚠️',
             color=ORANGE_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
         return
 
     hello_variants.remove(word)
@@ -625,11 +611,15 @@ async def remove_hello(message: discord.Message) -> None:
         title=f'ℹ️  Слово "{word}" удалено из списка приветствий  ℹ️',
         color=RED_COLOR
     )
-    await message.channel.send(embed=embed)
+    await ctx.reply(embed=embed)
 
 
-async def version(message: discord.Message) -> None:
+@client.command()
+async def version(ctx: commands.Context) -> None:
     """Displays the bot's version and a list of new features added in the latest release in Russian."""
+    if is_paused:
+        return
+
     with open("version.json", "r", encoding="utf-8") as file:
         version_text = json.load(file)
     versions = version_text["version"]
@@ -647,23 +637,32 @@ async def version(message: discord.Message) -> None:
         color=0xcae6c7
     )
 
-    await message.channel.send(embed=embed)
+    await ctx.reply(embed=embed)
 
 
 async def congratulation(message) -> None:
-    await message.channel.send("Я **А6**, и я поздравляю **тебя** с победой!!! :checkered_flag: :checkered_flag: :checkered_flag: ")
+    await message.reply(
+        "Я **А6**, и я поздравляю **тебя** с победой!!! :checkered_flag: :checkered_flag: :checkered_flag: "
+    )
 
 
-async def pause(message: discord.Message, console_channel: discord.TextChannel) -> None:
+@client.command()
+async def pause(ctx: commands.Context) -> None:
     """Pauses most bot interactions until it is resumed."""
+
     global is_paused
 
-    if not message.author.guild_permissions.administrator:
+    if is_paused:
+        return
+
+    console_channel = client.get_channel(config.console_channel_id)
+
+    if not ctx.author.guild_permissions.administrator:
         embed = discord.Embed(
             title="!!! У вас нет права на использование данной команды !!!",
             color=RED_COLOR
         )
-        await message.channel.send(embed=embed)
+        await ctx.reply(embed=embed)
         return
 
     if is_paused:
@@ -683,7 +682,7 @@ async def pause(message: discord.Message, console_channel: discord.TextChannel) 
         await console_channel.send(embed=embed)
     else:
         logger.error("Не найден путь к консоли бота, проверьте CONSOLE_CHANNEL_ID")
-    logger.info(f"Бот приостановлен игроком {message.author}!")
+    logger.info(f"Бот приостановлен игроком {ctx.author}!")
 
 
 async def main() -> None:
