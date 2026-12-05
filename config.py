@@ -10,4 +10,4 @@ def save_words(variants):
         for word in variants:
             f.write(f"{word}\n")
 
-hello_variants = load_words()
+hello_variants: list[str] = load_words()

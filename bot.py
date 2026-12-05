@@ -253,7 +253,7 @@ async def on_ready() -> None:
 @client.event
 async def on_message(message: discord.Message) -> None:
     """Starts processing text commands and displays a welcome message."""
-    if message.author == client.user:
+    if message.author.bot:
         return
 
     await client.process_commands(message)
@@ -267,7 +267,7 @@ async def on_message(message: discord.Message) -> None:
         await congratulation(message)
         return
 
-    sorted_variants = sorted(hello_variants, key=len, reverse=True)
+    sorted_variants: list[str] = sorted(hello_variants, key=len, reverse=True)
     matched_variant = None
 
     for variant in sorted_variants:
@@ -469,6 +469,73 @@ async def voice_leaderboard(ctx: commands.Context) -> None:
             color=0xff804f
         )
         await ctx.reply(embed=embed)
+
+
+@client.command(name="idcheck")
+async def check_id(ctx: commands.Context) -> None:
+    if is_paused:
+        return
+
+    is_allowed = True
+    parts = ctx.message.content.split()
+    id_member = None
+
+    if len(parts) == 2 and parts[1].isdigit():
+        checked_id = parts[1]
+    else:
+        embed = discord.Embed(
+            title="Ошибка",
+            description="При выполнении команды **произошла ошибка**.\nНапишите её строго в формате `a6!idcheck [id]`",
+            color=0xff0000
+        )
+        await ctx.reply(embed=embed)
+        return
+
+    for member in ctx.guild.members:
+        nick = member.display_name
+        custom_id = nick.split()[-1].replace("🔒", "")
+        if custom_id == checked_id:
+            is_allowed = False
+            id_member = member
+            break
+
+    if is_allowed:
+        embed = discord.Embed(
+            title="🔒 Айди НЕ занят 🔒",
+            description=f"Айди **{checked_id}** на данный момент свободен.",
+            color=GREEN_COLOR
+        )
+        await ctx.reply(embed=embed)
+    else:
+        embed = discord.Embed(
+            title="🔒 Айди ЗАНЯТ 🔒",
+            description=f"Айди **{checked_id}** на данный занят участником **{id_member.display_name}**",
+            color=RED_COLOR
+        )
+        await ctx.reply(embed=embed)
+
+
+@client.command(name="idlist")
+async def id_list(ctx: commands.Context) -> None:
+    if is_paused:
+        return
+
+    list_id = []
+
+    for member in ctx.guild.members:
+        nick = member.display_name
+        custom_id = nick.split()[-1].replace("🔒", "")
+        if custom_id.isdigit():
+            list_id.append(int(custom_id))
+
+    sorted_list = map(str, sorted(list_id))
+
+    embed = discord.Embed(
+        title=":asterisk:  Список занятых айди  :asterisk:",
+        description=f"Занятые айди: `{', '.join(sorted_list)}`",
+        color=0x6da5e2
+    )
+    await ctx.reply(embed=embed)
 
 
 @client.command(name="light")
