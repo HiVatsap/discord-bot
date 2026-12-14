@@ -18,7 +18,7 @@ def light():
     light_status = None
 
     try:
-        response = requests.get(url, headers=headers)
+        response = requests.get(url, headers=headers, timeout=10)
 
         if response.status_code == 200:
             soup = BeautifulSoup(response.content, "html.parser")
@@ -66,7 +66,7 @@ def light():
                 f"Не удалось установить соединение с сайтом. HTTP код: {response.status_code}"
             )
 
-    except requests.exceptions.ConnectionError as e:
+    except requests.RequestException as e:
         connect = False
         logger.error(f"Не удалось установить соединение с сайтом: {e}")
 

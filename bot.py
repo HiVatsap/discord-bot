@@ -18,7 +18,7 @@ from logger import logger
 load_dotenv()
 
 
-def get_str_env(name: str, required: bool = False) -> str | None:
+def get_str_env(name: str, required: bool = True) -> str | None:
     value = os.getenv(name)
     if not value:
         if required:
@@ -27,14 +27,7 @@ def get_str_env(name: str, required: bool = False) -> str | None:
     return value
 
 
-def get_bool_env(name: str, default: bool = False) -> bool:
-    value = os.getenv(name)
-    if not value:
-        return default
-    return bool(value)
-
-
-def get_int_env(name: str, required: bool = False) -> int | None:
+def get_int_env(name: str, required: bool = True) -> int | None:
     value = os.getenv(name)
     if not value:
         if required:
@@ -66,19 +59,23 @@ class BotConfig:
 def load_config() -> BotConfig:
     is_tested = os.getenv("IS_TESTED", "false").lower() == "true"
     token = (
-        get_str_env("DISCORD_TOKEN_TEST", True)
+        get_str_env("DISCORD_TOKEN_TEST")
         if is_tested
-        else get_str_env("DISCORD_TOKEN", True)
+        else get_str_env("DISCORD_TOKEN")
     )
     prefix = "atest!" if is_tested else "a6!"
-    console_channel_id = get_int_env("CONSOLE_CHANNEL_ID")
-    count_channel_1_id = get_int_env("COUNT_CHANNEL_1_ID")
-    count_channel_2_id = get_int_env("COUNT_CHANNEL_2_ID")
-    voice_log_channel_id = get_int_env("CONSOLE_CHANNEL_ID") if is_tested else get_int_env("VOICE_LOG_CHANNEL_ID")
-    ignored_voice_channel_id = get_int_env("IGNORED_VOICE_CHANNEL_ID")
-    role_1_id = get_int_env("ROLE_1_ID")
-    role_2_id = get_int_env("ROLE_2_ID")
-    target_user_id = get_int_env("TARGET_USER_ID")
+    console_channel_id = get_int_env("CONSOLE_CHANNEL_ID", False)
+    count_channel_1_id = get_int_env("COUNT_CHANNEL_1_ID", False)
+    count_channel_2_id = get_int_env("COUNT_CHANNEL_2_ID", False)
+    voice_log_channel_id = (
+        get_int_env("CONSOLE_CHANNEL_ID", False)
+        if is_tested
+        else get_int_env("VOICE_LOG_CHANNEL_ID", False)
+    )
+    ignored_voice_channel_id = get_int_env("IGNORED_VOICE_CHANNEL_ID", False)
+    role_1_id = get_int_env("ROLE_1_ID", False)
+    role_2_id = get_int_env("ROLE_2_ID", False)
+    target_user_id = get_int_env("TARGET_USER_ID", False)
 
     return BotConfig(
         token = token,
@@ -159,7 +156,14 @@ async def update_stats_channels() -> None:
 
 def save_session(user_id: int) -> None:
     session_info = voice_sessions.pop(user_id, None)
+    if session_info is None:
+        return
+
     now = datetime.now(timezone.utc)
+    if session_info > now:
+        logger.error(f"Сессия пользователя {user_id} ({session_info}) не совпадает с настоящим временем ({now})")
+        return
+
     difference = now - session_info
     seconds = int(difference.total_seconds())
     add_voice_time(user_id, seconds)
@@ -229,6 +233,7 @@ async def on_ready() -> None:
     """Prints a startup notification to the console and runs update_stats_channel() in the background."""
     logger.info(f'Я {client.user.name}, и я поздравляю тебя с победой!')
 
+    await client.tree.sync()
     client.loop.create_task(update_stats_channels())
 
     channel = client.get_channel(config.console_channel_id)
@@ -282,7 +287,7 @@ async def on_message(message: discord.Message) -> None:
             await message.reply(f"{matched_variant.capitalize()}, {message.author.mention}!")
 
 
-@client.command()
+@client.hybrid_command(description="Останавливает бота")
 async def stop(ctx: commands.Context) -> None:
     """Shuts down the bot with a console notification if the user has administrator permissions."""
     if not ctx.author.guild_permissions.administrator:
@@ -303,6 +308,7 @@ async def stop(ctx: commands.Context) -> None:
                 title="Бот отключается! (🏮)",
                 color=RED_COLOR
             )
+            await ctx.reply(embed=embed)
             await console_channel.send(embed=embed)
             logger.info("Доставлено сообщение о отключении!")
             await asyncio.sleep(0.5)
@@ -312,9 +318,9 @@ async def stop(ctx: commands.Context) -> None:
     await client.close()
 
 
-@client.command(name="help")
+@client.hybrid_command(name="help", aliases=["helps"], description="Показывает весь список команд")
 async def send_help(ctx: commands.Context) -> None:
-    target_nickname = ctx.guild.get_member(config.target_user_id).nick
+    target_nickname = ctx.guild.get_member(config.target_user_id).display_name
     embed1 = discord.Embed(
         title="Стандартные команды",
         description=(
@@ -325,6 +331,8 @@ async def send_help(ctx: commands.Context) -> None:
             f"`a6!light` - показывает график отключения света у {target_nickname}\n"
             "`a6!voicetop` - показывает топ участников по проведённым часам в голосовых каналах\n"
             "`a6!voicestats` - показывает количество проведённого вами времени в голосовых каналах\n"
+            "`a6!idcheck [id]` - проверяет не занят ли указан айди\n"
+            "`a6!idlist` - выводит список занятых айди\n"
         ),
         color=0x65b5ff
     )
@@ -345,7 +353,7 @@ async def send_help(ctx: commands.Context) -> None:
     await ctx.channel.send(embed=embed2)
 
 
-@client.command(name="continue")
+@client.hybrid_command(name="continue", description="Возобновляет работу бота")
 async def get_continue(ctx: commands.Context) -> None:
     """Resumes the bot's operation if it is paused"""
     console_channel = client.get_channel(config.console_channel_id)
@@ -383,7 +391,9 @@ async def get_continue(ctx: commands.Context) -> None:
     logger.info(f"Бот возобновил работу!")
 
 
-@client.command(name="voicestats")
+@client.hybrid_command(
+    name="voicestats", description="Показывает статистику вашего времени, проведённого в голосовых каналах"
+)
 async def voice_stats(ctx: commands.Context) -> None:
     if is_paused:
         return
@@ -403,7 +413,7 @@ async def voice_stats(ctx: commands.Context) -> None:
         time = format_time(second)
         embed = discord.Embed(
             title=(
-                f":white_check_mark:  {ctx.guild.get_member(user_id).nick}  :white_check_mark:"
+                f":white_check_mark:  {ctx.guild.get_member(user_id).display_name}  :white_check_mark:"
             ),
             description=(
                 f"Время проведённое в голосовых каналах: `{time}` **({rank}-е место)**"
@@ -414,7 +424,7 @@ async def voice_stats(ctx: commands.Context) -> None:
     else:
         embed = discord.Embed(
             title=(
-                f":red_circle: {ctx.guild.get_member(user_id).nick}  :red_circle:"
+                f":red_circle: {ctx.guild.get_member(user_id).display_name}  :red_circle:"
             ),
             description=(
                 "Записи **отсутствуют.**"
@@ -424,17 +434,27 @@ async def voice_stats(ctx: commands.Context) -> None:
         await ctx.reply(embed=embed)
 
 
-@client.command(name="voicetop")
+@client.hybrid_command(
+    name="voicetop",
+    aliases=["leaderboard", "leaderboards", "timetop"],
+    description="Показывает топ участников по времени, проведённом в голосовых каналах"
+)
 async def voice_leaderboard(ctx: commands.Context) -> None:
     if is_paused:
         return
 
+    now = datetime.now(timezone.utc)
     for voice in ctx.guild.voice_channels:
         for member in voice.members:
             save_session(member.id)
-            voice_sessions[member.id] = datetime.now(timezone.utc)
+            voice_sessions[member.id] = now
 
-    leaderboard = get_leaderboard()
+    unsorted_leaderboard = get_leaderboard()
+    leaderboard = [position for position in unsorted_leaderboard if ctx.guild.get_member(position[0]) is not None]
+    leaderboard = [
+        (user_id, total_seconds, index)
+        for index, (user_id, total_seconds, _) in enumerate(leaderboard, start=1)
+    ]
 
     if not leaderboard:
         embed = discord.Embed(
@@ -445,43 +465,44 @@ async def voice_leaderboard(ctx: commands.Context) -> None:
             color=0xff804f
         )
         await ctx.reply(embed=embed)
+        return
 
-    else:
-        user = ctx.author.id
-        top_users = leaderboard[:5]
-        text = ""
-        rank_str = ""
-        for value in top_users:
-            user_id = value[0]
-            time = format_time(value[1])
-            position = value[2]
-            text += f"> {position} место - **{ctx.guild.get_member(user_id).display_name}** - `{time}`\n"
+    user = ctx.author.id
+    top_users = leaderboard[:5]
+    text = ""
+    rank_str = ""
+    for value in top_users:
+        user_id = value[0]
+        time = format_time(value[1])
+        position = value[2]
+        text += f"> {position} место - **{ctx.guild.get_member(user_id).display_name}** - `{time}`\n"
 
-        rank = next((value[2] for value in leaderboard if value[0] == user), None)
-        if rank is not None:
-            rank_str = f"Вы на **{rank}-м** месте."
+    rank = next((value[2] for value in leaderboard if value[0] == user), None)
+    if rank is not None:
+        rank_str = f"Вы на **{rank}-м** месте."
 
-        embed = discord.Embed(
-            title=":microphone2:  Топ участников голосовых каналов по часам  :microphone2:",
-            description=(
-                f"{text}\n{rank_str}"
-            ),
-            color=0xff804f
-        )
-        await ctx.reply(embed=embed)
+    embed = discord.Embed(
+        title=":microphone2:  Топ участников голосовых каналов по часам  :microphone2:",
+        description=(
+            f"{text}\n{rank_str}"
+        ),
+        color=0xff804f
+    )
+    await ctx.reply(embed=embed)
 
 
-@client.command(name="idcheck")
-async def check_id(ctx: commands.Context) -> None:
+@client.hybrid_command(
+    name="idcheck", aliases=["checkid"], description="Проверяет свободен ли указанный айди"
+)
+async def check_id(ctx: commands.Context, *, value: str | None = None) -> None:
     if is_paused:
         return
 
     is_allowed = True
-    parts = ctx.message.content.split()
     id_member = None
 
-    if len(parts) == 2 and parts[1].isdigit():
-        checked_id = parts[1]
+    if value is not None and len(value.split()) == 1 and value.split()[0].isdigit():
+        checked_id = value.split()[0]
     else:
         embed = discord.Embed(
             title="Ошибка",
@@ -515,7 +536,7 @@ async def check_id(ctx: commands.Context) -> None:
         await ctx.reply(embed=embed)
 
 
-@client.command(name="idlist")
+@client.hybrid_command(name="idlist", description="Показывает список всех занятых айди в порядке возрастания")
 async def id_list(ctx: commands.Context) -> None:
     if is_paused:
         return
@@ -525,29 +546,29 @@ async def id_list(ctx: commands.Context) -> None:
     for member in ctx.guild.members:
         nick = member.display_name
         custom_id = nick.split()[-1].replace("🔒", "")
-        if custom_id.isdigit():
-            list_id.append(int(custom_id))
-
-    sorted_list = map(str, sorted(list_id))
+        if custom_id.isdigit() and custom_id not in list_id:
+            list_id.append(custom_id)
 
     embed = discord.Embed(
         title=":asterisk:  Список занятых айди  :asterisk:",
-        description=f"Занятые айди: `{', '.join(sorted_list)}`",
+        description=f"Занятые айди: `{', '.join(sorted(list_id, key=int))}`",
         color=0x6da5e2
     )
     await ctx.reply(embed=embed)
 
 
-@client.command(name="light")
+@client.hybrid_command(
+    name="light", description=f"Показывает график отключений света на сегодня"
+)
 async def get_light(ctx: commands.Context) -> None:
     """Retrieves the user's power outage schedule."""
-    target_nickname = ctx.guild.get_member(config.target_user_id).nick
+    target_nickname = ctx.guild.get_member(config.target_user_id).display_name
     logger.info("Вызвана команда а6!light")
 
     now = datetime.now(ZoneInfo("Europe/Kyiv"))
     datetime_str = now.strftime("%H:%M")
 
-    connect, light_intervals_str, light_status = light()
+    connect, light_intervals_str, light_status = await asyncio.to_thread(light())
     if connect:
         if light_intervals_str is not None:
             if light_status is None:
@@ -611,14 +632,13 @@ async def get_light(ctx: commands.Context) -> None:
         await ctx.reply(embed=embed)
 
 
-@client.command(name="addhello")
-async def add_hello(ctx: commands.Context) -> None:
+@client.hybrid_command(name="addhello", description="Добавляет приветствие в список приветствий")
+async def add_hello(ctx: commands.Context, *, hello: str | None = None) -> None:
     """Adds a new greeting to the list of greetings."""
     if is_paused:
         return
 
-    parts = ctx.message.content.split(maxsplit=1)
-    if len(parts) < 2:
+    if hello is None:
         embed = discord.Embed(
             title=":warning: Укажите слово, которое хотите вставить! :warning:",
             description="> *Например: a6!addhello ку*",
@@ -626,7 +646,7 @@ async def add_hello(ctx: commands.Context) -> None:
         )
         await ctx.reply(embed=embed)
         return
-    new_word = parts[1].strip().lower()
+    new_word = hello.strip().lower()
 
     if new_word in hello_variants:
         embed = discord.Embed(
@@ -646,14 +666,15 @@ async def add_hello(ctx: commands.Context) -> None:
     await ctx.reply(embed=embed)
 
 
-@client.command(name="removehello")
-async def remove_hello(ctx: commands.Context) -> None:
+@client.hybrid_command(
+    name="removehello", aliases=["delhello", "deletehello"], description="Убирает приветствие из списка приветствий"
+)
+async def remove_hello(ctx: commands.Context, hello: str | None = None) -> None:
     """Removes a greeting from the list of greetings."""
     if is_paused:
         return
 
-    parts = ctx.message.content.split(maxsplit=1)
-    if len(parts) < 2:
+    if hello is None:
         embed = discord.Embed(
             title=":warning: Укажите слово, которое хотите убрать! :warning:",
             description="> *Например: a6!removehello йолоп*",
@@ -661,7 +682,7 @@ async def remove_hello(ctx: commands.Context) -> None:
         )
         await ctx.reply(embed=embed)
         return
-    word = parts[1].strip().lower()
+    word = hello.strip().lower()
 
     if word not in hello_variants:
         embed = discord.Embed(
@@ -681,7 +702,9 @@ async def remove_hello(ctx: commands.Context) -> None:
     await ctx.reply(embed=embed)
 
 
-@client.command()
+@client.hybrid_command(
+    name="version", aliases=["versions"], description="Показывает информацию о текущей версии бота"
+)
 async def version(ctx: commands.Context) -> None:
     """Displays the bot's version and a list of new features added in the latest release in Russian."""
     if is_paused:
@@ -713,7 +736,7 @@ async def congratulation(message) -> None:
     )
 
 
-@client.command()
+@client.hybrid_command(description="Приостанавливает работу бота")
 async def pause(ctx: commands.Context) -> None:
     """Pauses most bot interactions until it is resumed."""
 
