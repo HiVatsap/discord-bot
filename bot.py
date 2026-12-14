@@ -568,7 +568,7 @@ async def get_light(ctx: commands.Context) -> None:
     now = datetime.now(ZoneInfo("Europe/Kyiv"))
     datetime_str = now.strftime("%H:%M")
 
-    connect, light_intervals_str, light_status = await asyncio.to_thread(light())
+    connect, light_intervals_str, light_status = await asyncio.to_thread(light)
     if connect:
         if light_intervals_str is not None:
             if light_status is None:
